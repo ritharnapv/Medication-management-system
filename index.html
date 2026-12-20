@@ -109,6 +109,48 @@
     </div>
   </div>
 
+  <!-- ═══════════════════════════════ AUTOMATIC MEDICATION ALARM MODAL ═══════════════════════════════ -->
+  <div class="modal-overlay alarm-overlay" id="alarmModal" role="alertdialog" aria-modal="true" aria-labelledby="alarmTitle">
+    <div class="modal alarm-modal">
+      <div class="modal-header alarm-modal-header">
+        <div class="alarm-title-wrap">
+          <span class="alarm-pulse-icon" aria-hidden="true">🚨</span>
+          <h3 class="modal-title" id="alarmTitle">Medication Due Alarm</h3>
+        </div>
+        <span class="status-badge badge-due" id="alarmDemoBadge">DUE NOW</span>
+      </div>
+      <div class="modal-body" id="alarmBody">
+        <div class="alarm-details-grid">
+          <div class="alarm-detail-item">
+            <span class="alarm-detail-label">Resident</span>
+            <span class="alarm-detail-value" id="alarmResidentName">—</span>
+          </div>
+          <div class="alarm-detail-item">
+            <span class="alarm-detail-label">Room Number</span>
+            <span class="alarm-detail-value" id="alarmRoomNumber">—</span>
+          </div>
+          <div class="alarm-detail-item">
+            <span class="alarm-detail-label">Medicine</span>
+            <span class="alarm-detail-value" id="alarmMedName">—</span>
+          </div>
+          <div class="alarm-detail-item">
+            <span class="alarm-detail-label">Dosage</span>
+            <span class="alarm-detail-value" id="alarmDosage">—</span>
+          </div>
+          <div class="alarm-detail-item alarm-detail-full">
+            <span class="alarm-detail-label">Scheduled Time</span>
+            <span class="alarm-detail-value" id="alarmScheduledTime">—</span>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer alarm-modal-footer">
+        <button type="button" class="btn btn-success" id="alarmTakeBtn">✅ Mark Taken</button>
+        <button type="button" class="btn btn-ghost" id="alarmMuteBtn">🔇 Mute</button>
+        <button type="button" class="btn btn-danger" id="alarmStopBtn">⏹ Stop Alarm</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ═══════════════════════════════ MAIN APP ═══════════════════════════════ -->
   <div class="app-wrapper">
 
@@ -167,24 +209,31 @@
           </div>
         </div>
         <div class="stat-card" role="status">
+          <div class="stat-icon cyan" aria-hidden="true">⏳</div>
+          <div class="stat-info">
+            <div class="stat-num" id="statUpcoming">0</div>
+            <div class="stat-label">Upcoming</div>
+          </div>
+        </div>
+        <div class="stat-card" role="status">
+          <div class="stat-icon amber" aria-hidden="true">🔔</div>
+          <div class="stat-info">
+            <div class="stat-num" id="statDue">0</div>
+            <div class="stat-label">Due Now</div>
+          </div>
+        </div>
+        <div class="stat-card" role="status">
           <div class="stat-icon green" aria-hidden="true">✅</div>
           <div class="stat-info">
             <div class="stat-num" id="statTaken">0</div>
-            <div class="stat-label">Taken Today</div>
+            <div class="stat-label">Taken</div>
           </div>
         </div>
         <div class="stat-card" role="status">
           <div class="stat-icon red" aria-hidden="true">❌</div>
           <div class="stat-info">
             <div class="stat-num" id="statMissed">0</div>
-            <div class="stat-label">Missed Today</div>
-          </div>
-        </div>
-        <div class="stat-card" role="status">
-          <div class="stat-icon amber" aria-hidden="true">⏰</div>
-          <div class="stat-info">
-            <div class="stat-num" id="statPending">0</div>
-            <div class="stat-label">Pending</div>
+            <div class="stat-label">Missed</div>
           </div>
         </div>
       </section>
@@ -307,10 +356,15 @@
           <div class="section-header">
             <div class="section-title">
               <div class="section-icon" aria-hidden="true">🔔</div>
-              <h2 id="reminderTitle">Reminders</h2>
+              <h2 id="reminderTitle">Reminders &amp; Alarm</h2>
             </div>
-            <button class="btn btn-ghost btn-sm" id="refreshReminders" aria-label="Refresh reminders">🔄 Refresh</button>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="btn btn-primary btn-sm" id="testAlarmBtn" aria-label="Test medication alarm">🚨 Test Alarm</button>
+              <button class="btn btn-ghost btn-sm" id="toggleMuteBtn" aria-label="Mute or unmute alarm">🔊 Sound On</button>
+              <button class="btn btn-ghost btn-sm" id="refreshReminders" aria-label="Refresh reminders">🔄</button>
+            </div>
           </div>
+          <div id="nextReminderBox" class="next-reminder-box" aria-live="polite"></div>
           <div class="reminder-list" id="reminderList" aria-live="polite">
             <div class="empty-state">
               <span class="empty-icon">🔔</span>
@@ -356,6 +410,7 @@
           </div>
           <div class="history-controls">
             <button class="filter-btn active" data-filter="all" aria-pressed="true">All</button>
+            <button class="filter-btn" data-filter="due" aria-pressed="false">Due</button>
             <button class="filter-btn" data-filter="taken" aria-pressed="false">Taken</button>
             <button class="filter-btn" data-filter="missed" aria-pressed="false">Missed</button>
             <button class="btn btn-ghost btn-sm" id="clearHistoryBtn">🗑 Clear History</button>
@@ -560,7 +615,8 @@
               <option value="all">All Residents</option>
             </select>
             <button class="filter-btn active" data-ctfilter="all" aria-pressed="true">All</button>
-            <button class="filter-btn" data-ctfilter="pending" aria-pressed="false">⏳ Pending</button>
+            <button class="filter-btn" data-ctfilter="upcoming" aria-pressed="false">⏳ Upcoming</button>
+            <button class="filter-btn" data-ctfilter="due" aria-pressed="false">🔔 Due</button>
             <button class="filter-btn" data-ctfilter="taken" aria-pressed="false">✅ Taken</button>
             <button class="filter-btn" data-ctfilter="missed" aria-pressed="false">❌ Missed</button>
           </div>
@@ -572,9 +628,13 @@
             <span class="ct-sum-num" id="ctSumTotal">0</span>
             <span class="ct-sum-label">Total Doses</span>
           </div>
-          <div class="ct-sum-item ct-sum-pending">
-            <span class="ct-sum-num" id="ctSumPending">0</span>
-            <span class="ct-sum-label">Pending</span>
+          <div class="ct-sum-item ct-sum-upcoming">
+            <span class="ct-sum-num" id="ctSumUpcoming">0</span>
+            <span class="ct-sum-label">Upcoming</span>
+          </div>
+          <div class="ct-sum-item ct-sum-due">
+            <span class="ct-sum-num" id="ctSumDue">0</span>
+            <span class="ct-sum-label">Due</span>
           </div>
           <div class="ct-sum-item ct-sum-taken">
             <span class="ct-sum-num" id="ctSumTaken">0</span>

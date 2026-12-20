@@ -201,6 +201,7 @@ body::before {
 }
 
 .stat-icon.blue   { background: rgba(79,110,247,0.15); }
+.stat-icon.cyan   { background: rgba(6,182,212,0.15); }
 .stat-icon.green  { background: rgba(16,185,129,0.15); }
 .stat-icon.red    { background: rgba(239,68,68,0.15); }
 .stat-icon.amber  { background: rgba(245,158,11,0.15); }
@@ -522,9 +523,11 @@ body::before {
   letter-spacing: 0.5px;
 }
 
-.badge-pending { background: rgba(79,110,247,0.15); color: var(--primary-light); }
-.badge-taken   { background: rgba(16,185,129,0.15); color: var(--taken); }
-.badge-missed  { background: rgba(239,68,68,0.15);  color: var(--missed); }
+.badge-pending  { background: rgba(79,110,247,0.15); color: var(--primary-light); }
+.badge-upcoming { background: rgba(6,182,212,0.15); color: var(--accent); border: 1px solid rgba(6,182,212,0.3); }
+.badge-due      { background: rgba(245,158,11,0.18); color: var(--warning); border: 1px solid rgba(245,158,11,0.4); }
+.badge-taken    { background: rgba(16,185,129,0.15); color: var(--taken); }
+.badge-missed   { background: rgba(239,68,68,0.15);  color: var(--missed); }
 
 .med-actions {
   display: flex;
@@ -1540,5 +1543,154 @@ body::before {
   gap: 8px;
   flex-wrap: wrap;
 }
+
+/* ═══════════════════════════════════════════════════════════════════
+   AUTOMATIC MEDICATION ALARM & TIME-BASED STATUSES
+   ═══════════════════════════════════════════════════════════════════ */
+
+.med-item.status-upcoming { border-left: 3px solid var(--accent); }
+.med-item.status-due {
+  border-left: 3px solid var(--warning);
+  background: rgba(245, 158, 11, 0.06);
+}
+
+.ct-sum-item.ct-sum-upcoming { border-left: 3px solid var(--accent); }
+.ct-sum-item.ct-sum-due      { border-left: 3px solid var(--warning); }
+
+/* ─── NEXT MEDICINE REMINDER BOX ─── */
+.next-reminder-box {
+  background: linear-gradient(135deg, rgba(79, 110, 247, 0.14), rgba(6, 182, 212, 0.1));
+  border: 1px solid rgba(79, 110, 247, 0.35);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  margin-bottom: 14px;
+}
+
+.next-reminder-box.is-due {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.16), rgba(239, 68, 68, 0.12));
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.next-reminder-label {
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--accent);
+  margin-bottom: 6px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.next-reminder-box.is-due .next-reminder-label {
+  color: var(--warning);
+}
+
+.next-reminder-title {
+  font-family: var(--font-accent);
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.next-reminder-sub {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  margin-top: 3px;
+}
+
+/* ─── ALARM MODAL ─── */
+.alarm-overlay {
+  z-index: 1200;
+  background: rgba(5, 8, 16, 0.82);
+  backdrop-filter: blur(6px);
+}
+
+.alarm-modal {
+  max-width: 500px;
+  border: 2px solid var(--warning);
+  box-shadow: 0 0 36px rgba(245, 158, 11, 0.3);
+  animation: alarmGlow 1.5s ease-in-out infinite alternate;
+}
+
+@keyframes alarmGlow {
+  from { box-shadow: 0 0 20px rgba(245, 158, 11, 0.25); border-color: var(--warning); }
+  to   { box-shadow: 0 0 38px rgba(239, 68, 68, 0.45); border-color: var(--danger); }
+}
+
+.alarm-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.alarm-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.alarm-pulse-icon {
+  font-size: 1.5rem;
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.alarm-details-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.alarm-detail-item {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+}
+
+.alarm-detail-full {
+  grid-column: 1 / -1;
+}
+
+.alarm-detail-label {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+
+.alarm-detail-value {
+  display: block;
+  font-family: var(--font-accent);
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.alarm-modal-footer {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+@media (max-width: 520px) {
+  .alarm-details-grid {
+    grid-template-columns: 1fr;
+  }
+  .alarm-modal-footer {
+    flex-direction: column;
+  }
+  .alarm-modal-footer .btn {
+    width: 100%;
+  }
+}
+
 
 

@@ -7,20 +7,28 @@
 
 // ── CONSTANTS ──────────────────────────────────────────────────────────────────
 const STORAGE_KEYS = {
-  MEDICINES   : 'medcare_medicines',
-  HISTORY     : 'medcare_history',
-  RESET_DATE  : 'medcare_reset_date',
-  RESIDENTS   : 'medcare_residents',
-  CARETAKERS  : 'medcare_caretakers',
-  SMS_HISTORY : 'medcare_sms_history',
+  MEDICINES        : 'medcare_medicines',
+  HISTORY          : 'medcare_history',
+  RESET_DATE       : 'medcare_reset_date',
+  RESIDENTS        : 'medcare_residents',
+  CARETAKERS       : 'medcare_caretakers',
+  SMS_HISTORY      : 'medcare_sms_history',
+  TRIGGERED_ALARMS : 'medcare_triggered_alarms',
+  ALARM_MUTED      : 'medcare_alarm_muted',
 };
 
 // ── STATE ─────────────────────────────────────────────────────────────────────
-let medicines    = [];
-let history      = [];
-let residents    = [];
-let caretakers   = [];
-let smsHistory   = [];
+let medicines       = [];
+let history         = [];
+let residents       = [];
+let caretakers      = [];
+let smsHistory      = [];
+let triggeredAlarms = [];
+let isAlarmMuted    = false;
+let activeAlarmMed  = null;
+let alarmAudioCtx   = null;
+let alarmSoundTimer = null;
+let statusSyncTimer = null;
 let filterMode   = 'all';
 let ctFilterMode = 'all';
 let ctResidentFilter = 'all';
@@ -51,18 +59,32 @@ const dom = {
   // stats
   statResidents: document.getElementById('statResidents'),
   statTotal    : document.getElementById('statTotal'),
+  statUpcoming : document.getElementById('statUpcoming'),
+  statDue      : document.getElementById('statDue'),
   statTaken    : document.getElementById('statTaken'),
   statMissed   : document.getElementById('statMissed'),
-  statPending  : document.getElementById('statPending'),
 
   // progress
   progressBar    : document.getElementById('progressBar'),
   progressText   : document.getElementById('progressText'),
   progressBarWrap: document.getElementById('progressBarWrap'),
 
-  // reminders
-  reminderList : document.getElementById('reminderList'),
-  refreshBtn   : document.getElementById('refreshReminders'),
+  // reminders & alarm
+  nextReminderBox: document.getElementById('nextReminderBox'),
+  reminderList   : document.getElementById('reminderList'),
+  refreshBtn     : document.getElementById('refreshReminders'),
+  testAlarmBtn   : document.getElementById('testAlarmBtn'),
+  toggleMuteBtn  : document.getElementById('toggleMuteBtn'),
+  alarmModal     : document.getElementById('alarmModal'),
+  alarmDemoBadge : document.getElementById('alarmDemoBadge'),
+  alarmResidentName : document.getElementById('alarmResidentName'),
+  alarmRoomNumber   : document.getElementById('alarmRoomNumber'),
+  alarmMedName      : document.getElementById('alarmMedName'),
+  alarmDosage       : document.getElementById('alarmDosage'),
+  alarmScheduledTime: document.getElementById('alarmScheduledTime'),
+  alarmTakeBtn      : document.getElementById('alarmTakeBtn'),
+  alarmMuteBtn      : document.getElementById('alarmMuteBtn'),
+  alarmStopBtn      : document.getElementById('alarmStopBtn'),
 
   // history
   historyBody    : document.getElementById('historyBody'),
@@ -123,7 +145,8 @@ const dom = {
   ctResidentFilter : document.getElementById('ctResidentFilter'),
   ctFilterBtns     : document.querySelectorAll('.filter-btn[data-ctfilter]'),
   ctSumTotal       : document.getElementById('ctSumTotal'),
-  ctSumPending     : document.getElementById('ctSumPending'),
+  ctSumUpcoming    : document.getElementById('ctSumUpcoming'),
+  ctSumDue         : document.getElementById('ctSumDue'),
   ctSumTaken       : document.getElementById('ctSumTaken'),
   ctSumMissed      : document.getElementById('ctSumMissed'),
 
@@ -193,7 +216,11 @@ function formatDateTime(dateObj) {
 }
 
 function todayStr() {
-  return new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
 function escHtml(str) {
@@ -259,13 +286,240 @@ function checkDailyReset() {
       if (med.status === 'taken' || med.status === 'missed') {
         addHistoryEntry(med, med.status, med.statusUpdatedAt);
       }
-      med.status = 'pending';
+      med.scheduledDate   = today;
+      med.status          = 'upcoming';
       med.statusUpdatedAt = null;
     });
+    triggeredAlarms = [];
+    saveToStorage(STORAGE_KEYS.TRIGGERED_ALARMS, triggeredAlarms);
     saveToStorage(STORAGE_KEYS.MEDICINES, medicines);
     saveToStorage(STORAGE_KEYS.RESET_DATE, today);
   }
 }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  AUTOMATIC STATUS MANAGEMENT & ALARM ENGINE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+const MISSED_GRACE_MS = 15 * 60 * 1000; // 15 minutes after scheduled time
+
+/** Parse medicine's scheduledDate + time into a local Date object */
+function getScheduledDateTime(med) {
+  const dateStr = med.scheduledDate || todayStr();
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const [hh, mm]  = (med.time || '00:00').split(':').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1, hh || 0, mm || 0, 0, 0);
+}
+
+/** Unique key for a scheduled occurrence so alarms never duplicate */
+function getAlarmOccurrenceKey(med) {
+  return `${med.id}__${med.scheduledDate || todayStr()}__${med.time}`;
+}
+
+/** Calculate status from actual scheduled date/time; never overwrite TAKEN */
+function computeAutoStatus(med, now = new Date()) {
+  if (med.status === 'taken') return 'taken';
+
+  const schedTime = getScheduledDateTime(med);
+  const elapsedMs = now.getTime() - schedTime.getTime();
+
+  if (elapsedMs < 0) return 'upcoming';
+  if (elapsedMs < MISSED_GRACE_MS) return 'due';
+  return 'missed';
+}
+
+/**
+ * Sync all medication statuses based on current time.
+ * Updates DOM, records history on status changes, and fires alarm when DUE.
+ */
+function syncMedicationStatuses({ triggerAlarmOnDue = true } = {}) {
+  const now = new Date();
+  const today = todayStr();
+  let changed = false;
+  let dueMedToAlarm = null;
+
+  medicines.forEach(med => {
+    if (!med.scheduledDate) {
+      med.scheduledDate = today;
+      changed = true;
+    }
+
+    // Never overwrite a confirmed TAKEN status
+    if (med.status === 'taken') return;
+
+    const nextStatus = computeAutoStatus(med, now);
+    if (med.status !== nextStatus) {
+      med.status = nextStatus;
+      med.statusUpdatedAt = now.toISOString();
+      changed = true;
+
+      if (nextStatus === 'due' || nextStatus === 'missed') {
+        addHistoryEntry(med, nextStatus, med.statusUpdatedAt);
+      }
+    }
+
+    if (nextStatus === 'due' && triggerAlarmOnDue) {
+      const occKey = getAlarmOccurrenceKey(med);
+      if (!triggeredAlarms.includes(occKey)) {
+        triggeredAlarms.push(occKey);
+        saveToStorage(STORAGE_KEYS.TRIGGERED_ALARMS, triggeredAlarms);
+        if (!dueMedToAlarm) dueMedToAlarm = med;
+      }
+    }
+  });
+
+  if (changed) {
+    saveToStorage(STORAGE_KEYS.MEDICINES, medicines);
+  }
+
+  renderMedList();
+  renderStats();
+  renderReminders();
+  renderCaretakerView();
+
+  if (dueMedToAlarm) {
+    triggerMedicationAlarm(dueMedToAlarm, false);
+  }
+}
+
+/** Play a two-tone Web Audio API chime (respects mute) */
+function playAlarmChime() {
+  if (isAlarmMuted) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!alarmAudioCtx) alarmAudioCtx = new AudioCtx();
+    if (alarmAudioCtx.state === 'suspended') {
+      alarmAudioCtx.resume().catch(() => {});
+    }
+
+    const now = alarmAudioCtx.currentTime;
+    const tones = [880, 1046.5];
+    tones.forEach((freq, idx) => {
+      const osc  = alarmAudioCtx.createOscillator();
+      const gain = alarmAudioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.22);
+      gain.gain.setValueAtTime(0.001, now + idx * 0.22);
+      gain.gain.exponentialRampToValueAtTime(0.22, now + idx * 0.22 + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.22 + 0.2);
+      osc.connect(gain);
+      gain.connect(alarmAudioCtx.destination);
+      osc.start(now + idx * 0.22);
+      osc.stop(now + idx * 0.22 + 0.21);
+    });
+  } catch (e) {
+    console.warn('AudioContext chime skipped:', e);
+  }
+}
+
+/** Announce reminder using browser text-to-speech (respects mute) */
+function speakAlarmReminder(med, rd) {
+  if (isAlarmMuted || !('speechSynthesis' in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+    const roomPart = rd.room && rd.room !== '—' ? `, Room ${rd.room}` : '';
+    const text = `Medication reminder for ${rd.name}${roomPart}. Time to take ${med.name}, ${med.dosage}, scheduled at ${formatTime(med.time)}.`;
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.rate  = 0.95;
+    utter.pitch = 1;
+    window.speechSynthesis.speak(utter);
+  } catch (e) {
+    console.warn('SpeechSynthesis skipped:', e);
+  }
+}
+
+/** Trigger the automatic alarm modal, sound, voice, and browser notification */
+function triggerMedicationAlarm(med, isDemo = false) {
+  if (!med) return;
+  const rd = getResidentDisplay(med);
+  activeAlarmMed = { med, isDemo };
+
+  dom.alarmResidentName.textContent  = rd.name;
+  dom.alarmRoomNumber.textContent    = rd.room !== '—' ? `Room ${rd.room}` : 'Not Assigned';
+  dom.alarmMedName.textContent       = med.name;
+  dom.alarmDosage.textContent        = med.dosage;
+  dom.alarmScheduledTime.textContent = formatTime(med.time);
+  dom.alarmDemoBadge.textContent     = isDemo ? 'DEMO TEST' : 'DUE NOW';
+  dom.alarmTakeBtn.style.display     = med.id && !isDemo ? 'inline-flex' : 'none';
+
+  updateMuteButtonsUI();
+  dom.alarmModal.classList.add('open');
+
+  clearInterval(alarmSoundTimer);
+  playAlarmChime();
+  speakAlarmReminder(med, rd);
+  alarmSoundTimer = setInterval(() => {
+    if (!isAlarmMuted) playAlarmChime();
+  }, 2500);
+
+  sendBrowserNotification(
+    isDemo ? '🚨 Test Medication Alarm' : '🚨 Medication Due Now',
+    `${rd.name} (Room ${rd.room}) — ${med.name} (${med.dosage}) at ${formatTime(med.time)}`
+  );
+}
+
+/** Stop active alarm sound, speech, and close modal */
+function stopAlarm() {
+  clearInterval(alarmSoundTimer);
+  alarmSoundTimer = null;
+  if ('speechSynthesis' in window) {
+    try { window.speechSynthesis.cancel(); } catch (_) {}
+  }
+  activeAlarmMed = null;
+  if (dom.alarmModal) dom.alarmModal.classList.remove('open');
+}
+
+function updateMuteButtonsUI() {
+  const label = isAlarmMuted ? '🔇 Muted' : '🔊 Sound On';
+  if (dom.toggleMuteBtn) dom.toggleMuteBtn.textContent = label;
+  if (dom.alarmMuteBtn)  dom.alarmMuteBtn.textContent  = isAlarmMuted ? '🔊 Unmute' : '🔇 Mute';
+}
+
+function toggleAlarmMute() {
+  isAlarmMuted = !isAlarmMuted;
+  saveToStorage(STORAGE_KEYS.ALARM_MUTED, isAlarmMuted);
+  updateMuteButtonsUI();
+
+  if (isAlarmMuted && 'speechSynthesis' in window) {
+    try { window.speechSynthesis.cancel(); } catch (_) {}
+  } else if (!isAlarmMuted && activeAlarmMed) {
+    playAlarmChime();
+    speakAlarmReminder(activeAlarmMed.med, getResidentDisplay(activeAlarmMed.med));
+  }
+  showToast(isAlarmMuted ? 'Alarm Muted' : 'Alarm Unmuted', isAlarmMuted ? 'Sound & voice announcements are muted.' : 'Sound & voice announcements enabled.', 'info', 2200);
+}
+
+dom.alarmStopBtn.addEventListener('click', stopAlarm);
+dom.alarmMuteBtn.addEventListener('click', toggleAlarmMute);
+dom.toggleMuteBtn.addEventListener('click', toggleAlarmMute);
+
+dom.alarmTakeBtn.addEventListener('click', () => {
+  if (activeAlarmMed && activeAlarmMed.med && activeAlarmMed.med.id && !activeAlarmMed.isDemo) {
+    markMedicineTaken(activeAlarmMed.med.id);
+  }
+  stopAlarm();
+});
+
+dom.testAlarmBtn.addEventListener('click', () => {
+  const candidate = medicines.find(m => m.status === 'due' || m.status === 'upcoming') || medicines[0];
+  const now = new Date();
+  const hh  = String(now.getHours()).padStart(2, '0');
+  const mm  = String(now.getMinutes()).padStart(2, '0');
+
+  const demoMed = candidate
+    ? { ...candidate }
+    : {
+        id: null,
+        residentName: 'Mary Thomas',
+        residentRoom: '101A',
+        name: 'Metformin 500mg',
+        dosage: '1 tablet',
+        time: `${hh}:${mm}`,
+      };
+
+  triggerMedicationAlarm(demoMed, true);
+});
 
 // ═══════════════════════════════════════════════════════════════════════════════
 //  CLOCK
@@ -620,6 +874,7 @@ dom.form.addEventListener('submit', e => {
   if (!dosage) { showToast('Missing Field', 'Please enter the dosage.', 'warning'); dom.medDosage.focus(); return; }
   if (!time)   { showToast('Missing Field', 'Please select a time.', 'warning'); dom.medTime.focus(); return; }
 
+  const scheduledDate = todayStr();
   const med = {
     id             : uid(),
     residentId     : resident.id,
@@ -628,10 +883,11 @@ dom.form.addEventListener('submit', e => {
     name,
     dosage,
     time,
+    scheduledDate,
     freq,
     category,
     notes,
-    status         : 'pending',
+    status         : computeAutoStatus({ time, scheduledDate, status: 'upcoming' }),
     createdAt      : new Date().toISOString(),
     statusUpdatedAt: null,
   };
@@ -639,36 +895,45 @@ dom.form.addEventListener('submit', e => {
   medicines.push(med);
   saveToStorage(STORAGE_KEYS.MEDICINES, medicines);
 
+  if (med.status === 'due' || med.status === 'missed') {
+    addHistoryEntry(med, med.status, med.createdAt);
+  }
+
   dom.form.reset();
   // Restore resident dropdown options after reset
   populateResidentDropdown();
-  renderMedList();
-  renderStats();
-  renderReminders();
+  syncMedicationStatuses({ triggerAlarmOnDue: true });
   renderResidentOverview();
-  renderCaretakerView();
   renderSmsSection();
   showToast('Medicine Added!', `${name} scheduled for ${resident.name}.`, 'success');
 });
 
-/** Mark medicine as taken or missed */
-function updateMedStatus(id, status) {
+/** Confirm medicine was administered (sets TAKEN; cannot be overwritten by timer) */
+function markMedicineTaken(id) {
   const med = medicines.find(m => m.id === id);
   if (!med) return;
 
-  med.status = status;
+  med.status = 'taken';
   med.statusUpdatedAt = new Date().toISOString();
 
   saveToStorage(STORAGE_KEYS.MEDICINES, medicines);
-  addHistoryEntry(med, status);
+  addHistoryEntry(med, 'taken', med.statusUpdatedAt);
+
+  if (activeAlarmMed && activeAlarmMed.med && activeAlarmMed.med.id === id) {
+    stopAlarm();
+  }
+
   renderMedList();
   renderStats();
   renderReminders();
   renderCaretakerView();
 
-  const emoji = status === 'taken' ? '✅' : '❌';
   const resInfo = med.residentName ? ` (${med.residentName})` : '';
-  showToast(`${emoji} Updated`, `${med.name}${resInfo} marked as ${status}.`, status === 'taken' ? 'success' : 'error');
+  showToast('✅ Taken', `${med.name}${resInfo} confirmed as taken.`, 'success');
+}
+
+function updateMedStatus(id, status) {
+  if (status === 'taken') markMedicineTaken(id);
 }
 
 /** Delete a medicine */
@@ -733,23 +998,28 @@ function renderMedList() {
   }
 
   const sorted = [...filtered].sort((a, b) => {
-    const statusOrder = { pending: 0, taken: 1, missed: 2 };
-    if (statusOrder[a.status] !== statusOrder[b.status])
-      return statusOrder[a.status] - statusOrder[b.status];
+    const statusOrder = { due: 0, upcoming: 1, missed: 2, taken: 3 };
+    const oa = statusOrder[a.status] ?? 4;
+    const ob = statusOrder[b.status] ?? 4;
+    if (oa !== ob) return oa - ob;
     return a.time.localeCompare(b.time);
   });
 
+  const statusMeta = {
+    upcoming: { label: '⏳ Upcoming', badge: 'badge-upcoming' },
+    due     : { label: '🔔 Due',      badge: 'badge-due' },
+    taken   : { label: '✅ Taken',    badge: 'badge-taken' },
+    missed  : { label: '❌ Missed',   badge: 'badge-missed' },
+  };
+
   dom.medList.innerHTML = sorted.map(med => {
+    const meta        = statusMeta[med.status] || statusMeta.upcoming;
     const statusClass = `status-${med.status}`;
-    const badgeClass  = `badge-${med.status}`;
-    const statusLabel = med.status.charAt(0).toUpperCase() + med.status.slice(1);
-    const isPending   = med.status === 'pending';
     const rd          = getResidentDisplay(med);
 
-    const actionBtns = isPending
-      ? `<button class="btn btn-success btn-sm" onclick="updateMedStatus('${med.id}','taken')" aria-label="Mark ${escHtml(med.name)} as taken">✅ Taken</button>
-         <button class="btn btn-danger btn-sm" onclick="updateMedStatus('${med.id}','missed')" aria-label="Mark ${escHtml(med.name)} as missed">❌ Missed</button>`
-      : `<button class="btn btn-ghost btn-sm" onclick="resetMedStatus('${med.id}')" aria-label="Reset ${escHtml(med.name)} to pending">↩ Reset</button>`;
+    const actionBtns = med.status !== 'taken'
+      ? `<button class="btn btn-success btn-sm" onclick="markMedicineTaken('${med.id}')" aria-label="Mark ${escHtml(med.name)} as taken">✅ Mark Taken</button>`
+      : '';
 
     return `
       <article class="med-item ${statusClass}" data-id="${med.id}">
@@ -760,7 +1030,7 @@ function renderMedList() {
             <span class="meta-tag tag-dosage">💊 ${escHtml(med.dosage)}</span>
             <span class="meta-tag tag-time">🕐 ${formatTime(med.time)}</span>
             <span class="meta-tag tag-freq">🔁 ${escHtml(med.freq)}</span>
-            <span class="status-badge ${badgeClass}">${statusLabel}</span>
+            <span class="status-badge ${meta.badge}">${meta.label}</span>
           </div>
           ${med.notes ? `<div style="font-size:0.78rem;color:var(--text-muted);margin-top:5px;">📝 ${escHtml(med.notes)}</div>` : ''}
         </div>
@@ -777,16 +1047,18 @@ function renderMedList() {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 function renderStats() {
-  const total   = medicines.length;
-  const taken   = medicines.filter(m => m.status === 'taken').length;
-  const missed  = medicines.filter(m => m.status === 'missed').length;
-  const pending = medicines.filter(m => m.status === 'pending').length;
+  const total    = medicines.length;
+  const upcoming = medicines.filter(m => m.status === 'upcoming').length;
+  const due      = medicines.filter(m => m.status === 'due').length;
+  const taken    = medicines.filter(m => m.status === 'taken').length;
+  const missed   = medicines.filter(m => m.status === 'missed').length;
 
   dom.statResidents.textContent = residents.length;
   dom.statTotal.textContent     = total;
+  dom.statUpcoming.textContent  = upcoming;
+  dom.statDue.textContent       = due;
   dom.statTaken.textContent     = taken;
   dom.statMissed.textContent    = missed;
-  dom.statPending.textContent   = pending;
 
   const pct = total > 0 ? Math.round((taken / total) * 100) : 0;
   dom.progressBar.style.width = `${pct}%`;
@@ -800,55 +1072,73 @@ function renderStats() {
 
 function renderReminders() {
   const now = new Date();
-  const currentMinutes = now.getHours() * 60 + now.getMinutes();
 
-  const pending = medicines
-    .filter(m => m.status === 'pending')
+  const active = medicines
+    .filter(m => m.status === 'due' || m.status === 'upcoming')
     .map(m => {
-      const [h, min] = m.time.split(':').map(Number);
-      const medMinutes = h * 60 + min;
-      const diff = medMinutes - currentMinutes;
-      return { ...m, medMinutes, diff };
+      const sched = getScheduledDateTime(m);
+      const diffMins = Math.round((sched.getTime() - now.getTime()) / 60000);
+      return { ...m, diffMins };
     })
-    .sort((a, b) => a.diff - b.diff)
-    .slice(0, 8);
+    .sort((a, b) => a.diffMins - b.diffMins);
 
-  if (pending.length === 0) {
+  // Highlight Next Medicine Reminder
+  if (dom.nextReminderBox) {
+    if (active.length === 0) {
+      dom.nextReminderBox.className = 'next-reminder-box';
+      dom.nextReminderBox.innerHTML = `
+        <div class="next-reminder-label"><span>Next Medicine Reminder</span><span>—</span></div>
+        <div class="next-reminder-title">All scheduled medicines handled for now</div>
+        <div class="next-reminder-sub">Add a medicine or wait for the next scheduled dose.</div>`;
+    } else {
+      const next = active[0];
+      const rd   = getResidentDisplay(next);
+      const isDue = next.status === 'due';
+      const timingText = isDue
+        ? (next.diffMins === 0 ? 'Due right now!' : `Due (${Math.abs(next.diffMins)}m ago)`)
+        : (next.diffMins >= 60
+            ? `In ${Math.floor(next.diffMins / 60)}h ${next.diffMins % 60}m`
+            : `In ${next.diffMins}m`);
+
+      dom.nextReminderBox.className = `next-reminder-box${isDue ? ' is-due' : ''}`;
+      dom.nextReminderBox.innerHTML = `
+        <div class="next-reminder-label">
+          <span>${isDue ? '🚨 Due Medication Alert' : '⏰ Next Medicine Reminder'}</span>
+          <span>${escHtml(timingText)}</span>
+        </div>
+        <div class="next-reminder-title">${escHtml(next.name)} — ${escHtml(next.dosage)}</div>
+        <div class="next-reminder-sub">👤 ${escHtml(rd.name)} · 🚪 Room ${escHtml(rd.room)} · 🕐 ${formatTime(next.time)}</div>`;
+    }
+  }
+
+  const listItems = active.slice(0, 8);
+  if (listItems.length === 0) {
     dom.reminderList.innerHTML = `
       <div class="empty-state">
         <span class="empty-icon">🎉</span>
-        <p>All medicines for now are handled.<br/>Great job!</p>
+        <p>No upcoming or due medicines right now.<br/>Great job!</p>
       </div>`;
     return;
   }
 
-  dom.reminderList.innerHTML = pending.map(m => {
-    const isOverdue  = m.diff < 0;
-    const isDueNow   = Math.abs(m.diff) <= 15;
-    const rd         = getResidentDisplay(m);
+  dom.reminderList.innerHTML = listItems.map(m => {
+    const isDue = m.status === 'due';
+    const rd    = getResidentDisplay(m);
 
     let itemClass      = 'reminder-item';
     let dotClass       = 'reminder-dot dot-warning';
     let countdownClass = 'countdown-warning';
     let countdownText  = '';
 
-    if (isOverdue) {
-      itemClass      += ' due-now';
-      dotClass        = 'reminder-dot dot-danger';
-      countdownClass  = 'countdown-danger';
-      const overdueMins = Math.abs(m.diff);
-      countdownText = overdueMins < 60
-        ? `${overdueMins}m overdue`
-        : `${Math.floor(overdueMins / 60)}h ${overdueMins % 60}m overdue`;
-    } else if (isDueNow) {
-      itemClass      += ' due-now';
-      dotClass        = 'reminder-dot dot-danger';
-      countdownClass  = 'countdown-danger';
-      countdownText   = m.diff === 0 ? 'Due now!' : `In ${m.diff}m`;
+    if (isDue) {
+      itemClass     += ' due-now';
+      dotClass       = 'reminder-dot dot-danger';
+      countdownClass = 'countdown-danger';
+      countdownText  = m.diffMins === 0 ? 'Due now!' : `Due (${Math.abs(m.diffMins)}m)`;
     } else {
       itemClass += ' upcoming';
-      const hrs  = Math.floor(m.diff / 60);
-      const mins = m.diff % 60;
+      const hrs  = Math.floor(m.diffMins / 60);
+      const mins = m.diffMins % 60;
       countdownText = hrs > 0 ? `In ${hrs}h ${mins}m` : `In ${mins}m`;
     }
 
@@ -857,7 +1147,7 @@ function renderReminders() {
         <div class="${dotClass}" aria-hidden="true"></div>
         <div class="reminder-text">
           <div class="reminder-med-name">${escHtml(m.name)}</div>
-          <div class="reminder-time-text">👤 ${escHtml(rd.name)} · ${escHtml(m.dosage)} · ${formatTime(m.time)} · ${escHtml(m.freq)}</div>
+          <div class="reminder-time-text">👤 ${escHtml(rd.name)} (🚪 ${escHtml(rd.room)}) · ${escHtml(m.dosage)} · ${formatTime(m.time)}</div>
         </div>
         <span class="reminder-countdown ${countdownClass}" aria-label="${countdownText}">${escHtml(countdownText)}</span>
       </div>`;
@@ -892,10 +1182,11 @@ function renderCaretakerView() {
     ? medicines.filter(m => m.residentId === ctResidentFilter)
     : medicines;
 
-  dom.ctSumTotal.textContent   = base.length;
-  dom.ctSumPending.textContent = base.filter(m => m.status === 'pending').length;
-  dom.ctSumTaken.textContent   = base.filter(m => m.status === 'taken').length;
-  dom.ctSumMissed.textContent  = base.filter(m => m.status === 'missed').length;
+  dom.ctSumTotal.textContent    = base.length;
+  dom.ctSumUpcoming.textContent = base.filter(m => m.status === 'upcoming').length;
+  dom.ctSumDue.textContent      = base.filter(m => m.status === 'due').length;
+  dom.ctSumTaken.textContent    = base.filter(m => m.status === 'taken').length;
+  dom.ctSumMissed.textContent   = base.filter(m => m.status === 'missed').length;
 
   if (filtered.length === 0) {
     dom.caretakerBody.innerHTML = `
@@ -908,16 +1199,19 @@ function renderCaretakerView() {
     return;
   }
 
-  dom.caretakerBody.innerHTML = filtered.map(med => {
-    const badgeClass  = `badge-${med.status}`;
-    const statusLabel = med.status.charAt(0).toUpperCase() + med.status.slice(1);
-    const statusEmoji = med.status === 'taken' ? '✅' : med.status === 'missed' ? '❌' : '⏳';
-    const rd          = getResidentDisplay(med);
+  const ctStatusMeta = {
+    upcoming: { emoji: '⏳', label: 'Upcoming', badge: 'badge-upcoming' },
+    due     : { emoji: '🔔', label: 'Due',      badge: 'badge-due' },
+    taken   : { emoji: '✅', label: 'Taken',    badge: 'badge-taken' },
+    missed  : { emoji: '❌', label: 'Missed',   badge: 'badge-missed' },
+  };
 
-    const actionCell = med.status === 'pending'
-      ? `<button class="btn btn-success btn-sm" onclick="updateMedStatus('${med.id}','taken')" aria-label="Mark taken">✅</button>
-         <button class="btn btn-danger btn-sm" onclick="updateMedStatus('${med.id}','missed')" aria-label="Mark missed">❌</button>`
-      : `<button class="btn btn-ghost btn-sm" onclick="resetMedStatus('${med.id}')" aria-label="Reset to pending">↩</button>`;
+  dom.caretakerBody.innerHTML = filtered.map(med => {
+    const meta       = ctStatusMeta[med.status] || ctStatusMeta.upcoming;
+    const rd         = getResidentDisplay(med);
+    const actionCell = med.status !== 'taken'
+      ? `<button class="btn btn-success btn-sm" onclick="markMedicineTaken('${med.id}')" aria-label="Confirm ${escHtml(med.name)} taken">✅ Taken</button>`
+      : `<span style="font-size:0.78rem;color:var(--text-muted);">Confirmed</span>`;
 
     return `
       <tr>
@@ -927,7 +1221,7 @@ function renderCaretakerView() {
         <td>${escHtml(med.dosage)}</td>
         <td>${formatTime(med.time)}</td>
         <td>${escHtml(med.freq)}</td>
-        <td><span class="status-badge ${badgeClass}">${statusEmoji} ${statusLabel}</span></td>
+        <td><span class="status-badge ${meta.badge}">${meta.emoji} ${meta.label}</span></td>
         <td>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             ${actionCell}
@@ -960,7 +1254,8 @@ dom.ctResidentFilter.addEventListener('change', () => {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 function addHistoryEntry(med, status, timestamp) {
-  const rd = getResidentDisplay(med);
+  const rd            = getResidentDisplay(med);
+  const scheduledDate = med.scheduledDate || todayStr();
   const entry = {
     id           : uid(),
     medId        : med.id,
@@ -970,16 +1265,18 @@ function addHistoryEntry(med, status, timestamp) {
     name         : med.name,
     dosage       : med.dosage,
     time         : med.time,
+    scheduledDate,
     category     : med.category,
     status,
     timestamp    : timestamp || new Date().toISOString(),
   };
 
-  const duplicate = history.find(h =>
-    h.medId === med.id &&
-    h.status === status &&
-    Math.abs(new Date(h.timestamp) - new Date(entry.timestamp)) < 5000
-  );
+  // Prevent duplicate history entries for the same scheduled occurrence & status
+  const duplicate = history.find(h => {
+    if (h.medId !== med.id || h.status !== status) return false;
+    const hDate = h.scheduledDate || (h.timestamp ? h.timestamp.slice(0, 10) : '');
+    return hDate === scheduledDate;
+  });
   if (!duplicate) {
     history.unshift(entry);
     if (history.length > 200) history = history.slice(0, 200);
@@ -1007,7 +1304,7 @@ function renderHistory() {
   dom.historyBody.innerHTML = filtered.map(h => {
     const badgeClass  = `badge-${h.status}`;
     const statusLabel = h.status.charAt(0).toUpperCase() + h.status.slice(1);
-    const emoji       = h.status === 'taken' ? '✅' : '❌';
+    const emoji       = h.status === 'taken' ? '✅' : h.status === 'due' ? '🔔' : '❌';
     const resName     = h.residentName || 'Unassigned';
     const resRoom     = h.residentRoom || '—';
     return `
@@ -1065,8 +1362,8 @@ dom.medSearch.addEventListener('input', e => {
 });
 
 dom.refreshBtn.addEventListener('click', () => {
-  renderReminders();
-  showToast('Reminders Refreshed', 'Reminder list has been updated.', 'info', 2000);
+  syncMedicationStatuses({ triggerAlarmOnDue: true });
+  showToast('Reminders Refreshed', 'Statuses and reminders updated.', 'info', 2000);
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1476,11 +1773,20 @@ function renderSmsSection() {
  */
 function migrateOldMedicines() {
   let changed = false;
+  const today = todayStr();
   medicines.forEach(med => {
     if (!('residentId' in med)) {
       med.residentId   = null;
       med.residentName = 'Unassigned';
       med.residentRoom = '—';
+      changed = true;
+    }
+    if (!med.scheduledDate) {
+      med.scheduledDate = today;
+      changed = true;
+    }
+    if (med.status === 'pending') {
+      med.status = 'upcoming';
       changed = true;
     }
   });
@@ -1493,11 +1799,13 @@ function migrateOldMedicines() {
 
 function init() {
   // Load from storage
-  medicines  = loadFromStorage(STORAGE_KEYS.MEDICINES, []);
-  history    = loadFromStorage(STORAGE_KEYS.HISTORY, []);
-  residents  = loadFromStorage(STORAGE_KEYS.RESIDENTS, []);
-  caretakers = loadFromStorage(STORAGE_KEYS.CARETAKERS, []);
-  smsHistory = loadFromStorage(STORAGE_KEYS.SMS_HISTORY, []);
+  medicines       = loadFromStorage(STORAGE_KEYS.MEDICINES, []);
+  history         = loadFromStorage(STORAGE_KEYS.HISTORY, []);
+  residents       = loadFromStorage(STORAGE_KEYS.RESIDENTS, []);
+  caretakers      = loadFromStorage(STORAGE_KEYS.CARETAKERS, []);
+  smsHistory      = loadFromStorage(STORAGE_KEYS.SMS_HISTORY, []);
+  triggeredAlarms = loadFromStorage(STORAGE_KEYS.TRIGGERED_ALARMS, []);
+  isAlarmMuted    = loadFromStorage(STORAGE_KEYS.ALARM_MUTED, false);
 
   // Migrate old medicines to new schema
   migrateOldMedicines();
@@ -1508,26 +1816,35 @@ function init() {
   // Populate dropdowns
   populateResidentDropdown();
   populateCaretakerResidentFilter();
+  updateMuteButtonsUI();
 
   // Clock
   updateClock();
   clockInterval = setInterval(updateClock, 1000);
 
-  // Render everything
-  renderMedList();
-  renderStats();
-  renderReminders();
+  // Sync time-based statuses & render everything
+  syncMedicationStatuses({ triggerAlarmOnDue: true });
   renderHistory();
   renderResidentList();
   renderResidentOverview();
-  renderCaretakerView();
   renderSmsSection();
 
-  // Auto-refresh reminders every minute + due-now check
-  reminderInterval = setInterval(() => {
-    renderReminders();
-    checkDueNow();
-  }, 60_000);
+  // Automatic status & alarm check every 5 seconds while page is open
+  statusSyncTimer = setInterval(() => {
+    syncMedicationStatuses({ triggerAlarmOnDue: true });
+  }, 5000);
+
+  // Re-sync when tab becomes visible or window regains focus
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      checkDailyReset();
+      syncMedicationStatuses({ triggerAlarmOnDue: true });
+    }
+  });
+  window.addEventListener('focus', () => {
+    checkDailyReset();
+    syncMedicationStatuses({ triggerAlarmOnDue: true });
+  });
 
   requestNotificationPermission();
 
@@ -1542,9 +1859,9 @@ function init() {
 }
 
 // ── GLOBAL FUNCTION EXPOSURE (for inline onclick attributes) ──
+window.markMedicineTaken       = markMedicineTaken;
 window.updateMedStatus         = updateMedStatus;
 window.deleteMedicine          = deleteMedicine;
-window.resetMedStatus          = resetMedStatus;
 window.deleteResident          = deleteResident;
 window.openEditResidentModal   = openEditResidentModal;
 window.openEditCaretakerModal  = openEditCaretakerModal;
