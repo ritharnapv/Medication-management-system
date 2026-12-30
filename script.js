@@ -12,7 +12,6 @@ const STORAGE_KEYS = {
   RESET_DATE       : 'medcare_reset_date',
   RESIDENTS        : 'medcare_residents',
   CARETAKERS       : 'medcare_caretakers',
-  SMS_HISTORY      : 'medcare_sms_history',
   TRIGGERED_ALARMS : 'medcare_triggered_alarms',
   ALARM_MUTED      : 'medcare_alarm_muted',
 };
@@ -22,7 +21,6 @@ let medicines       = [];
 let history         = [];
 let residents       = [];
 let caretakers      = [];
-let smsHistory      = [];
 let triggeredAlarms = [];
 let isAlarmMuted    = false;
 let activeAlarmMed  = null;
@@ -150,7 +148,7 @@ const dom = {
   ctSumTaken       : document.getElementById('ctSumTaken'),
   ctSumMissed      : document.getElementById('ctSumMissed'),
 
-  // caretaker contact management & SMS demo
+  // caretaker contact management
   addCaretakerForm          : document.getElementById('addCaretakerForm'),
   caretakerName             : document.getElementById('caretakerName'),
   caretakerPhone            : document.getElementById('caretakerPhone'),
@@ -164,13 +162,6 @@ const dom = {
   editCaretakerResidentsList: document.getElementById('editCaretakerResidentsList'),
   editCaretakerClose        : document.getElementById('editCaretakerClose'),
   editCaretakerCancel       : document.getElementById('editCaretakerCancel'),
-  smsMedSelect              : document.getElementById('smsMedSelect'),
-  smsCaretakerSelect        : document.getElementById('smsCaretakerSelect'),
-  sendTestSmsBtn            : document.getElementById('sendTestSmsBtn'),
-  phoneRecipientLabel       : document.getElementById('phoneRecipientLabel'),
-  smsPhoneScreen            : document.getElementById('smsPhoneScreen'),
-  smsHistoryBody            : document.getElementById('smsHistoryBody'),
-  clearSmsHistoryBtn        : document.getElementById('clearSmsHistoryBtn'),
 };
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -260,9 +251,11 @@ function switchTab(tabName) {
   });
 
   // Re-render the panel that was just switched to
-  if (tabName === 'caretaker') renderCaretakerView();
+  if (tabName === 'caretaker') {
+    renderCaretakerView();
+    renderCaretakerContactsSection();
+  }
   if (tabName === 'resident' || tabName === 'residents') renderResidentList();
-  if (tabName === 'sms') renderSmsSection();
   if (tabName === 'dashboard') {
     renderMedList();
     renderStats();
@@ -632,7 +625,7 @@ dom.addResidentForm.addEventListener('submit', e => {
   renderResidentList();
   renderResidentOverview();
   renderStats();
-  renderSmsSection();
+  renderCaretakerContactsSection();
 
   dom.addResidentForm.reset();
   showToast('Resident Added!', `${name} has been registered.`, 'success');
@@ -676,7 +669,7 @@ function deleteResident(resId) {
       renderStats();
       renderReminders();
       renderCaretakerView();
-      renderSmsSection();
+      renderCaretakerContactsSection();
       showToast('Removed', `${res.name} has been removed.`, 'info');
     },
     '🗑 Remove',
@@ -748,7 +741,7 @@ dom.editResidentForm.addEventListener('submit', e => {
   renderResidentOverview();
   renderMedList();
   renderCaretakerView();
-  renderSmsSection();
+  renderCaretakerContactsSection();
   closeEditResidentModal();
   showToast('Resident Updated!', `${name}'s details have been saved.`, 'success');
 });
@@ -904,7 +897,7 @@ dom.form.addEventListener('submit', e => {
   populateResidentDropdown();
   syncMedicationStatuses({ triggerAlarmOnDue: true });
   renderResidentOverview();
-  renderSmsSection();
+  renderCaretakerContactsSection();
   showToast('Medicine Added!', `${name} scheduled for ${resident.name}.`, 'success');
 });
 
@@ -952,7 +945,7 @@ function deleteMedicine(id) {
       renderReminders();
       renderResidentOverview();
       renderCaretakerView();
-      renderSmsSection();
+      renderCaretakerContactsSection();
       showToast('Removed', `${med.name} has been removed.`, 'info');
     },
     '🗑 Remove',
@@ -1397,7 +1390,7 @@ function checkDueNow() {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-//  CARETAKER CONTACT MANAGEMENT & SMS NOTIFICATION DEMO
+//  CARETAKER CONTACT MANAGEMENT
 // ═══════════════════════════════════════════════════════════════════════════════
 
 /** Render resident checkboxes inside a container */
@@ -1455,7 +1448,7 @@ dom.addCaretakerForm.addEventListener('submit', e => {
   saveToStorage(STORAGE_KEYS.CARETAKERS, caretakers);
 
   dom.addCaretakerForm.reset();
-  renderSmsSection();
+  renderCaretakerContactsSection();
   showToast('Caretaker Added!', `${name} (${phone}) saved.`, 'success');
 });
 
@@ -1546,7 +1539,7 @@ dom.editCaretakerForm.addEventListener('submit', e => {
   saveToStorage(STORAGE_KEYS.CARETAKERS, caretakers);
 
   closeEditCaretakerModal();
-  renderSmsSection();
+  renderCaretakerContactsSection();
   showToast('Caretaker Updated!', `${name}'s contact details saved.`, 'success');
 });
 
@@ -1557,11 +1550,11 @@ function deleteCaretaker(ctId) {
 
   openModal(
     'Remove Caretaker',
-    `<p>Remove caretaker <strong>${escHtml(ct.name)}</strong> (${escHtml(ct.phone)})?</p><p style="color:var(--text-muted);margin-top:8px;font-size:0.85rem;">Existing SMS demo history will be preserved.</p>`,
+    `<p>Remove caretaker <strong>${escHtml(ct.name)}</strong> (${escHtml(ct.phone)})?</p>`,
     () => {
       caretakers = caretakers.filter(c => c.id !== ctId);
       saveToStorage(STORAGE_KEYS.CARETAKERS, caretakers);
-      renderSmsSection();
+      renderCaretakerContactsSection();
       showToast('Removed', `${ct.name} has been removed.`, 'info');
     },
     '🗑 Remove',
@@ -1569,198 +1562,10 @@ function deleteCaretaker(ctId) {
   );
 }
 
-/** Populate SMS Medicine and Caretaker Dropdowns */
-function populateSmsSelectors() {
-  if (!dom.smsMedSelect || !dom.smsCaretakerSelect) return;
-
-  const prevMed = dom.smsMedSelect.value;
-  dom.smsMedSelect.innerHTML = '<option value="">— Select Medicine —</option>';
-  medicines.forEach(med => {
-    const rd  = getResidentDisplay(med);
-    const opt = document.createElement('option');
-    opt.value = med.id;
-    opt.textContent = `${rd.name} (Room ${rd.room}) — ${med.name} (${med.dosage}) @ ${formatTime(med.time)}`;
-    if (med.id === prevMed) opt.selected = true;
-    dom.smsMedSelect.appendChild(opt);
-  });
-
-  const prevCt = dom.smsCaretakerSelect.value;
-  dom.smsCaretakerSelect.innerHTML = '<option value="">— Select Caretaker —</option>';
-  caretakers.forEach(ct => {
-    const opt = document.createElement('option');
-    opt.value = ct.id;
-    opt.textContent = `${ct.name} (${ct.phone})`;
-    if (ct.id === prevCt) opt.selected = true;
-    dom.smsCaretakerSelect.appendChild(opt);
-  });
-
-  updatePhoneRecipientLabel();
-}
-
-/** Auto-select assigned caretaker when a medicine is chosen */
-dom.smsMedSelect.addEventListener('change', () => {
-  const med = medicines.find(m => m.id === dom.smsMedSelect.value);
-  if (med && med.residentId) {
-    const assignedCt = caretakers.find(ct =>
-      Array.isArray(ct.residentIds) && ct.residentIds.includes(med.residentId)
-    );
-    if (assignedCt) {
-      dom.smsCaretakerSelect.value = assignedCt.id;
-    }
-  }
-  updatePhoneRecipientLabel();
-});
-
-dom.smsCaretakerSelect.addEventListener('change', updatePhoneRecipientLabel);
-
-function updatePhoneRecipientLabel() {
-  if (!dom.phoneRecipientLabel) return;
-  const ct = caretakers.find(c => c.id === dom.smsCaretakerSelect.value);
-  dom.phoneRecipientLabel.textContent = ct
-    ? `To: ${ct.name} (${ct.phone})`
-    : 'Select a caretaker & medicine';
-}
-
-/** Send Test SMS (Demo) */
-dom.sendTestSmsBtn.addEventListener('click', () => {
-  const medId = dom.smsMedSelect.value;
-  const ctId  = dom.smsCaretakerSelect.value;
-
-  if (!medId) {
-    showToast('Select Medicine', 'Please select a scheduled medicine first.', 'warning');
-    dom.smsMedSelect.focus();
-    return;
-  }
-  if (!ctId) {
-    showToast('Select Caretaker', 'Please add and select a caretaker contact.', 'warning');
-    dom.smsCaretakerSelect.focus();
-    return;
-  }
-
-  const med = medicines.find(m => m.id === medId);
-  const ct  = caretakers.find(c => c.id === ctId);
-  if (!med || !ct) return;
-
-  const rd = getResidentDisplay(med);
-  const entry = {
-    id            : uid(),
-    residentId    : med.residentId || null,
-    residentName  : rd.name,
-    residentRoom  : rd.room,
-    medId         : med.id,
-    medName       : med.name,
-    dosage        : med.dosage,
-    scheduledTime : med.time,
-    caretakerId   : ct.id,
-    caretakerName : ct.name,
-    caretakerPhone: ct.phone,
-    label         : 'DEMO – NOT ACTUALLY SENT',
-    timestamp     : new Date().toISOString(),
-  };
-
-  smsHistory.unshift(entry);
-  if (smsHistory.length > 100) smsHistory = smsHistory.slice(0, 100);
-  saveToStorage(STORAGE_KEYS.SMS_HISTORY, smsHistory);
-
-  renderSmsPhonePreview(entry);
-  renderSmsHistory();
-  showToast('Test SMS Simulated', `DEMO – NOT ACTUALLY SENT to ${ct.name}`, 'info');
-});
-
-/** Render Phone-Style SMS Preview */
-function renderSmsPhonePreview(latestEntry = smsHistory[0] || null) {
-  if (!dom.smsPhoneScreen) return;
-
-  if (!latestEntry) {
-    dom.smsPhoneScreen.innerHTML = `
-      <div class="phone-empty">
-        <span>💬</span>
-        <p>Click <strong>"Send Test SMS (Demo)"</strong> to preview a simulated medication alert here.</p>
-      </div>`;
-    return;
-  }
-
-  dom.phoneRecipientLabel.textContent = `To: ${latestEntry.caretakerName} (${latestEntry.caretakerPhone})`;
-
-  dom.smsPhoneScreen.innerHTML = `
-    <div class="sms-bubble">
-      <div class="sms-bubble-demo-tag">${escHtml(latestEntry.label)}</div>
-      <div><strong>MedCare Medication Alert</strong></div>
-      <div style="margin-top:6px;">
-        <strong>Resident:</strong> ${escHtml(latestEntry.residentName)} (Room ${escHtml(latestEntry.residentRoom)})<br/>
-        <strong>Medicine:</strong> ${escHtml(latestEntry.medName)}<br/>
-        <strong>Dosage:</strong> ${escHtml(latestEntry.dosage)}<br/>
-        <strong>Scheduled Time:</strong> ${formatTime(latestEntry.scheduledTime)}
-      </div>
-      <div class="sms-bubble-meta">
-        <span>To: ${escHtml(latestEntry.caretakerName)} (${escHtml(latestEntry.caretakerPhone)})</span>
-        <span>${formatDateTime(new Date(latestEntry.timestamp))}</span>
-      </div>
-    </div>`;
-}
-
-/** Render SMS Notification History Table */
-function renderSmsHistory() {
-  if (!dom.smsHistoryBody) return;
-
-  if (smsHistory.length === 0) {
-    dom.smsHistoryBody.innerHTML = `
-      <tr>
-        <td colspan="5" style="text-align:center;padding:32px;color:var(--text-muted);">
-          <span style="font-size:2rem;display:block;margin-bottom:8px;">📨</span>
-          No simulated SMS notifications sent yet.
-        </td>
-      </tr>`;
-    return;
-  }
-
-  dom.smsHistoryBody.innerHTML = smsHistory.map(item => `
-    <tr>
-      <td>
-        <strong>${escHtml(item.residentName)}</strong>
-        ${item.residentRoom !== '—' ? `<br/><span style="font-size:0.73rem;color:var(--text-muted);">🚪 Room ${escHtml(item.residentRoom)}</span>` : ''}
-      </td>
-      <td>
-        <strong>${escHtml(item.medName)}</strong>
-        <br/><span style="font-size:0.73rem;color:var(--text-muted);">${escHtml(item.dosage)} · ${formatTime(item.scheduledTime)}</span>
-      </td>
-      <td>
-        <strong>${escHtml(item.caretakerName)}</strong>
-        <br/><span style="font-size:0.73rem;color:var(--accent);">📱 ${escHtml(item.caretakerPhone)}</span>
-      </td>
-      <td><span class="demo-badge">${escHtml(item.label)}</span></td>
-      <td style="color:var(--text-secondary);font-size:0.83rem;">${formatDateTime(new Date(item.timestamp))}</td>
-    </tr>`).join('');
-}
-
-/** Clear SMS History */
-dom.clearSmsHistoryBtn.addEventListener('click', () => {
-  if (smsHistory.length === 0) {
-    showToast('Nothing to Clear', 'SMS history is already empty.', 'info');
-    return;
-  }
-  openModal(
-    'Clear SMS History',
-    '<p>Clear all simulated SMS notification history?</p>',
-    () => {
-      smsHistory = [];
-      saveToStorage(STORAGE_KEYS.SMS_HISTORY, smsHistory);
-      renderSmsHistory();
-      renderSmsPhonePreview(null);
-      showToast('SMS History Cleared', 'All simulated SMS records removed.', 'info');
-    },
-    '🗑 Clear All',
-    'btn-danger'
-  );
-});
-
-/** Master render helper for the SMS Demo tab */
-function renderSmsSection() {
+/** Master render helper for Caretaker Contact Management */
+function renderCaretakerContactsSection() {
   renderResidentCheckboxes(dom.caretakerResidentsList);
   renderCaretakerContacts();
-  populateSmsSelectors();
-  renderSmsPhonePreview();
-  renderSmsHistory();
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1803,7 +1608,6 @@ function init() {
   history         = loadFromStorage(STORAGE_KEYS.HISTORY, []);
   residents       = loadFromStorage(STORAGE_KEYS.RESIDENTS, []);
   caretakers      = loadFromStorage(STORAGE_KEYS.CARETAKERS, []);
-  smsHistory      = loadFromStorage(STORAGE_KEYS.SMS_HISTORY, []);
   triggeredAlarms = loadFromStorage(STORAGE_KEYS.TRIGGERED_ALARMS, []);
   isAlarmMuted    = loadFromStorage(STORAGE_KEYS.ALARM_MUTED, false);
 
@@ -1827,7 +1631,7 @@ function init() {
   renderHistory();
   renderResidentList();
   renderResidentOverview();
-  renderSmsSection();
+  renderCaretakerContactsSection();
 
   // Automatic status & alarm check every 5 seconds while page is open
   statusSyncTimer = setInterval(() => {

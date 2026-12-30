@@ -182,9 +182,6 @@
       <button class="tab-btn" data-tab="caretaker" role="tab" aria-selected="false" aria-controls="caretakerPanel" id="tab-caretaker">
         <span>🩺</span> Caretaker View
       </button>
-      <button class="tab-btn" data-tab="sms" role="tab" aria-selected="false" aria-controls="smsPanel" id="tab-sms">
-        <span>📱</span> SMS Demo
-      </button>
     </nav>
 
     <!-- ══════════════════════════════════════════════
@@ -672,27 +669,13 @@
         </div>
       </section>
 
-    </div><!-- end caretakerPanel -->
-
-    <!-- ══════════════════════════════════════════════
-         TAB 4 — SMS NOTIFICATION DEMO
-    ══════════════════════════════════════════════ -->
-    <div id="smsPanel" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-sms">
-
-      <!-- Demo Notice Banner -->
-      <div class="demo-banner" role="note">
-        <span class="demo-badge">DEMO – NOT ACTUALLY SENT</span>
-        <span>This is an offline simulation using localStorage. No real SMS messages are transmitted and no external SMS API keys are used.</span>
-      </div>
-
-      <div class="main-grid">
-
-        <!-- ── CARETAKER CONTACT MANAGEMENT ── -->
+      <!-- ── CARETAKER CONTACT MANAGEMENT ── -->
+      <div class="main-grid" style="margin-top:24px;">
         <section class="section-card" aria-labelledby="caretakerContactTitle">
           <div class="section-header">
             <div class="section-title">
               <div class="section-icon" aria-hidden="true">📞</div>
-              <h2 id="caretakerContactTitle">Caretaker Contact Management</h2>
+              <h2 id="caretakerContactTitle">Add Caretaker Contact</h2>
             </div>
           </div>
 
@@ -733,12 +716,13 @@
               <span>➕</span> Add Caretaker Contact
             </button>
           </form>
+        </section>
 
-          <div class="divider"></div>
-
-          <div class="section-header" style="margin-bottom:12px;">
+        <section class="section-card" aria-labelledby="registeredCaretakersTitle">
+          <div class="section-header">
             <div class="section-title">
-              <h3 style="font-size:1rem;font-weight:700;">Registered Caretakers</h3>
+              <div class="section-icon" aria-hidden="true">🩺</div>
+              <h2 id="registeredCaretakersTitle">Registered Caretakers</h2>
             </div>
           </div>
 
@@ -749,98 +733,9 @@
             </div>
           </div>
         </section>
+      </div>
 
-        <!-- ── SMS NOTIFICATION DEMO & PHONE PREVIEW ── -->
-        <section class="section-card" aria-labelledby="smsDemoTitle">
-          <div class="section-header">
-            <div class="section-title">
-              <div class="section-icon" aria-hidden="true">📱</div>
-              <h2 id="smsDemoTitle">SMS Notification Demo</h2>
-            </div>
-            <span class="demo-badge">DEMO – NOT ACTUALLY SENT</span>
-          </div>
-
-          <div class="med-form" style="margin-bottom:18px;">
-            <div class="form-group">
-              <label for="smsMedSelect">Select Scheduled Medicine <span style="color:var(--danger)">*</span></label>
-              <select id="smsMedSelect">
-                <option value="">— Select Medicine —</option>
-              </select>
-            </div>
-
-            <div class="form-group">
-              <label for="smsCaretakerSelect">Recipient Caretaker <span style="color:var(--danger)">*</span></label>
-              <select id="smsCaretakerSelect">
-                <option value="">— Select Caretaker —</option>
-              </select>
-            </div>
-
-            <button type="button" class="btn btn-primary btn-full" id="sendTestSmsBtn">
-              <span>📩</span> Send Test SMS (Demo)
-            </button>
-          </div>
-
-          <!-- Phone-style Preview -->
-          <div class="phone-mockup" aria-label="Simulated phone SMS preview">
-            <div class="phone-notch" aria-hidden="true"></div>
-            <div class="phone-status-bar">
-              <span>9:41</span>
-              <span>MedCare Alerts</span>
-              <span>📶 🔋</span>
-            </div>
-            <div class="phone-header">
-              <div class="phone-contact-avatar" aria-hidden="true">💊</div>
-              <div>
-                <div class="phone-contact-name">MedCare System</div>
-                <div class="phone-contact-sub" id="phoneRecipientLabel">Select a caretaker &amp; medicine</div>
-              </div>
-              <span class="demo-badge-sm">DEMO</span>
-            </div>
-            <div class="phone-screen" id="smsPhoneScreen" aria-live="polite">
-              <div class="phone-empty">
-                <span>💬</span>
-                <p>Click <strong>"Send Test SMS (Demo)"</strong> to preview a simulated medication alert here.</p>
-              </div>
-            </div>
-          </div>
-        </section>
-
-      </div><!-- end main-grid -->
-
-      <!-- ── SMS NOTIFICATION HISTORY ── -->
-      <section class="section-card full-width" style="margin-top:24px;" aria-labelledby="smsHistoryTitle">
-        <div class="section-header">
-          <div class="section-title">
-            <div class="section-icon" aria-hidden="true">📨</div>
-            <h2 id="smsHistoryTitle">SMS Notification History</h2>
-          </div>
-          <button class="btn btn-ghost btn-sm" id="clearSmsHistoryBtn">🗑 Clear SMS History</button>
-        </div>
-
-        <div class="history-table-wrap">
-          <table class="history-table" aria-label="SMS notification history">
-            <thead>
-              <tr>
-                <th scope="col">Resident</th>
-                <th scope="col">Medicine</th>
-                <th scope="col">Caretaker</th>
-                <th scope="col">Demo Label</th>
-                <th scope="col">Notification Time</th>
-              </tr>
-            </thead>
-            <tbody id="smsHistoryBody" aria-live="polite">
-              <tr>
-                <td colspan="5" style="text-align:center;padding:32px;color:var(--text-muted);">
-                  <span style="font-size:2rem;display:block;margin-bottom:8px;">📨</span>
-                  No simulated SMS notifications sent yet.
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-    </div><!-- end smsPanel -->
+    </div><!-- end caretakerPanel -->
 
   </div><!-- end app-wrapper -->
 
